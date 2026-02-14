@@ -1,0 +1,300 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enums
+enum UserRole {
+  CLIENTE
+  TECNICO
+  ADMIN
+}
+
+enum SolicitudEstado {
+  PENDIENTE
+  EN_PRESUPUESTO
+  ACEPTADA
+  EN_PROCESO
+  COMPLETADA
+  CANCELADA
+}
+
+enum PresupuestoEstado {
+  ENVIADO
+  ACEPTADO
+  RECHAZADO
+  EXPIRADO
+}
+
+enum PagoEstado {
+  PENDIENTE
+  PROCESANDO
+  COMPLETADO
+  FALLIDO
+  REEMBOLSADO
+}
+
+// Modelos
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  password      String
+  nombre        String
+  apellido      String
+  telefono      String?
+  avatar        String?
+  role          UserRole @default(CLIENTE)
+  
+  // Geolocalización
+  direccion     String?
+  latitud       Float?
+  longitud      Float?
+  ciudad        String?
+  provincia     String?
+  
+  // Estado
+  activo        Boolean  @default(true)
+  verificado    Boolean  @default(false)
+  
+  // Fechas
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  // Relaciones
+  perfilTecnico       PerfilTecnico?
+  solicitudesCliente  Solicitud[]        @relation("ClienteSolicitudes")
+  presupuestos        Presupuesto[]
+  calificacionesDadas Calificacion[]     @relation("CalificadorCalificaciones")
+  calificacionesRecibidas Calificacion[] @relation("CalificadoCalificaciones")
+  mensajes            Mensaje[]
+  notificaciones      Notificacion[]
+  pagosRealizados     Pago[]             @relation("ClientePagos")
+  pagosRecibidos      Pago[]             @relation("TecnicoPagos")
+  
+  @@map("users")
+}
+
+model PerfilTecnico {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Información profesional
+  especialidades    String[] // Array de especialidades
+  experienciaAnios  Int?
+  descripcion       String?
+  documentoIdentidad String?
+  certificaciones   String[] // URLs de certificaciones
+  
+  // Disponibilidad
+  disponible        Boolean  @default(true)
+  horarioInicio     String?  // "09:00"
+  horarioFin        String?  // "18:00"
+  diasDisponibles   String[] // ["Lunes", "Martes", ...]
+  
+  // Estadísticas
+  serviciosCompletados Int    @default(0)
+  promedioCalificacion Float? @default(0)
+  
+  // Radio de trabajo
+  radioTrabajo      Float?   @default(10) // en kilómetros
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  
+  // Relaciones
+  solicitudesTecnico Solicitud[] @relation("TecnicoSolicitudes")
+  
+  @@map("perfiles_tecnicos")
+}
+
+model Solicitud {
+  id              String          @id @default(cuid())
+  clienteId       String
+  cliente         User            @relation("ClienteSolicitudes", fields: [clienteId], references: [id])
+  
+  tecnicoId       String?
+  tecnico         PerfilTecnico?  @relation("TecnicoSolicitudes", fields: [tecnicoId], references: [id])
+  
+  // Información del servicio
+  categoria       String
+  titulo          String
+  descripcion     String
+  imagenes        String[]        // URLs de imágenes
+  
+  // Ubicación
+  direccion       String
+  latitud         Float
+  longitud        Float
+  ciudad          String
+  provincia       String
+  
+  // Fechas
+  fechaPreferida  DateTime?
+  horaPreferida   String?
+  urgente         Boolean         @default(false)
+  
+  // Estado
+  estado          SolicitudEstado @default(PENDIENTE)
+  
+  // Metadata
+  vistas          Int             @default(0)
+  
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  
+  // Relaciones
+  presupuestos    Presupuesto[]
+  mensajes        Mensaje[]
+  calificacion    Calificacion?
+  pago            Pago?
+  
+  @@map("solicitudes")
+}
+
+model Presupuesto {
+  id              String            @id @default(cuid())
+  solicitudId     String
+  solicitud       Solicitud         @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  
+  tecnicoId       String
+  tecnico         User              @relation(fields: [tecnicoId], references: [id])
+  
+  // Información del presupuesto
+  monto           Float
+  descripcion     String
+  tiempoEstimado  String            // "2-3 horas", "1 día"
+  materiales      String?           // Descripción de materiales incluidos
+  garantia        String?           // Descripción de garantía
+  
+  // Estado
+  estado          PresupuestoEstado @default(ENVIADO)
+  
+  // Detector de precios inflados
+  precioPromedio  Float?            // Precio promedio del mercado
+  esInflado       Boolean?          @default(false)
+  porcentajeInflado Float?
+  
+  // Validez
+  validoHasta     DateTime
+  
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  
+  @@map("presupuestos")
+}
+
+model Calificacion {
+  id              String   @id @default(cuid())
+  solicitudId     String   @unique
+  solicitud       Solicitud @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  
+  calificadorId   String   // Quien califica
+  calificador     User     @relation("CalificadorCalificaciones", fields: [calificadorId], references: [id])
+  
+  calificadoId    String   // Quien recibe la calificación
+  calificado      User     @relation("CalificadoCalificaciones", fields: [calificadoId], references: [id])
+  
+  // Calificación
+  puntuacion      Int      // 1-5 estrellas
+  comentario      String?
+  
+  // Categorías específicas (opcional)
+  puntualidad     Int?
+  calidad         Int?
+  comunicacion    Int?
+  precioJusto     Int?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@map("calificaciones")
+}
+
+model Mensaje {
+  id              String   @id @default(cuid())
+  solicitudId     String
+  solicitud       Solicitud @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  
+  remitenteId     String
+  remitente       User     @relation(fields: [remitenteId], references: [id])
+  
+  contenido       String
+  leido           Boolean  @default(false)
+  
+  // Archivos adjuntos
+  archivos        String[] // URLs
+  
+  createdAt       DateTime @default(now())
+  
+  @@map("mensajes")
+}
+
+model Notificacion {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  tipo            String   // "nueva_solicitud", "presupuesto_recibido", etc.
+  titulo          String
+  mensaje         String
+  leida           Boolean  @default(false)
+  
+  // Link relacionado
+  linkTipo        String?  // "solicitud", "presupuesto"
+  linkId          String?
+  
+  createdAt       DateTime @default(now())
+  
+  @@map("notificaciones")
+}
+
+model Pago {
+  id              String      @id @default(cuid())
+  solicitudId     String      @unique
+  solicitud       Solicitud   @relation(fields: [solicitudId], references: [id])
+  
+  clienteId       String
+  cliente         User        @relation("ClientePagos", fields: [clienteId], references: [id])
+  
+  tecnicoId       String
+  tecnico         User        @relation("TecnicoPagos", fields: [tecnicoId], references: [id])
+  
+  monto           Float
+  comision        Float       // Comisión de la plataforma
+  montoTecnico    Float       // Monto que recibe el técnico
+  
+  // Información de pago
+  metodoPago      String
+  transaccionId   String?
+  
+  estado          PagoEstado  @default(PENDIENTE)
+  
+  // Fechas
+  fechaPago       DateTime?
+  
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  
+  @@map("pagos")
+}
+
+model ChatbotConversacion {
+  id              String   @id @default(cuid())
+  sessionId       String   @unique
+  userId          String?
+  
+  mensajes        Json[]   // Array de mensajes {role, content}
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@map("chatbot_conversaciones")
+}
